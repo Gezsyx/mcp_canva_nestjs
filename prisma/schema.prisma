@@ -1,0 +1,74 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String            @id @default(cuid())
+  email           String            @unique
+  passwordHash    String
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  canvaConnection CanvaConnection?
+  oauthStates     OAuthState[]
+  designJobs      DesignJob[]
+}
+
+model OAuthState {
+  state      String   @id
+  verifier   String   @db.Text
+  userId     String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([userId])
+}
+
+model CanvaConnection {
+  id                    String   @id @default(cuid())
+  userId                String?  @unique
+  accessTokenEncrypted  String   @db.Text
+  refreshTokenEncrypted String?  @db.Text
+  expiresAt             DateTime
+  scope                 String?  @db.Text
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DesignJob {
+  id                   String   @id @default(cuid())
+  userId               String
+
+  canvaJobId           String   @unique
+  continuationToken    String?  @db.Text
+
+  status               String   @default("pending")
+
+  prompt               String   @db.Text
+  specification        Json
+  designResult         Json?
+  failure              Json?
+
+  pollingWaitSeconds   Int?
+  nextPollAt           DateTime?
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  completedAt          DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([status, nextPollAt])
+}
