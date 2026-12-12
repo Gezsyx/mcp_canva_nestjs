@@ -68,12 +68,25 @@ npm install
 Buat file `.env` di root proyek. Contoh variabel inti:
 
 ``` env
-DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/ai_canva_generator?schema=public"
+PORT=3000
+NODE_ENV=development
+
+DATABASE_URL="DB_URL"
+
+CANVA_CLIENT_ID="Your_Client_ID"
+CANVA_CLIENT_SECRET="Your_Client_Secret"
+
+CANVA_REDIRECT_URI=http://127.0.0.1:3000/api/canva/oauth/callback
+
+CANVA_MCP_URL=https://api.canva.com/connect/v1/mcp
+
+JWT_SECRET="Your_JWT_Secret"
+
+# 64 karakter hexadecimal (32 byte)
+TOKEN_ENCRYPTION_KEY="Your_Token_Encryption_Key"
 
 GEMINI_API_KEY="ISI_GEMINI_API_KEY"
-GEMINI_MODEL="gemini-2.5-flash"
-
-CANVA_MCP_URL="https://api.canva.com/connect/v1/mcp"
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 Aplikasi juga memerlukan konfigurasi autentikasi aplikasi dan Canva
