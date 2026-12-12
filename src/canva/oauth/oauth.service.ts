@@ -2,6 +2,8 @@ import {
   Injectable,
   UnauthorizedException,
   InternalServerErrorException,
+  BadGatewayException,
+  Logger,
 } from '@nestjs/common';
 
 import { ConfigService } from '@nestjs/config';
@@ -22,13 +24,14 @@ interface CanvaTokenResponse {
 
 @Injectable()
 export class OAuthService {
+  private readonly logger = new Logger(OAuthService.name);
+
   private readonly clientId: string;
   private readonly clientSecret: string;
   private readonly redirectUri: string;
 
   private readonly authorizeUrl = 'https://www.canva.com/api/oauth/authorize';
 
-  // Mengikuti metadata authorization server MCP Canva
   private readonly tokenUrl = 'https://api.canva.com/auth/v1/oauth/token';
 
   private readonly mcpResource = 'https://api.canva.com/connect/v1/mcp';
@@ -37,10 +40,14 @@ export class OAuthService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
   ) {
-    this.clientId = config.getOrThrow('CANVA_CLIENT_ID');
-    this.clientSecret = config.getOrThrow('CANVA_CLIENT_SECRET');
-    this.redirectUri = config.getOrThrow('CANVA_REDIRECT_URI');
+    this.clientId = config.getOrThrow<string>('CANVA_CLIENT_ID');
+    this.clientSecret = config.getOrThrow<string>('CANVA_CLIENT_SECRET');
+    this.redirectUri = config.getOrThrow<string>('CANVA_REDIRECT_URI');
   }
+
+  // =========================================
+  // PKCE
+  // =========================================
 
   private generatePKCE() {
     const verifier = randomBytes(32).toString('base64url');
@@ -48,6 +55,38 @@ export class OAuthService {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
 
     return { verifier, challenge };
+  }
+
+  // =========================================
+  // VALIDATE TOKEN RESPONSE
+  // =========================================
+
+  private validateTokenResponse(token: CanvaTokenResponse): CanvaTokenResponse {
+    if (
+      !token ||
+      typeof token.access_token !== 'string' ||
+      !token.access_token.trim() ||
+      typeof token.expires_in !== 'number' ||
+      !Number.isFinite(token.expires_in) ||
+      token.expires_in <= 0 ||
+      typeof token.token_type !== 'string' ||
+      token.token_type.toLowerCase() !== 'bearer'
+    ) {
+      throw new BadGatewayException(
+        'Invalid token response received from Canva',
+      );
+    }
+
+    if (
+      token.refresh_token !== undefined &&
+      (typeof token.refresh_token !== 'string' || !token.refresh_token.trim())
+    ) {
+      throw new BadGatewayException(
+        'Invalid refresh token received from Canva',
+      );
+    }
+
+    return token;
   }
 
   // =========================================
@@ -67,6 +106,15 @@ export class OAuthService {
     const state = randomBytes(32).toString('hex');
 
     const { verifier, challenge } = this.generatePKCE();
+
+    // Hapus OAuth state yang sudah kedaluwarsa.
+    await this.prisma.oAuthState.deleteMany({
+      where: {
+        expiresAt: {
+          lte: new Date(),
+        },
+      },
+    });
 
     await this.prisma.oAuthState.create({
       data: {
@@ -90,7 +138,6 @@ export class OAuthService {
       ].join(' '),
 
       resource: this.mcpResource,
-
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
@@ -112,19 +159,39 @@ export class OAuthService {
       `${this.clientId}:${this.clientSecret}`,
     ).toString('base64');
 
-    const response = await axios.post<CanvaTokenResponse>(
-      this.tokenUrl,
-      new URLSearchParams(data).toString(),
-      {
-        headers: {
-          Authorization: `Basic ${credentials}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
+    try {
+      const response = await axios.post<CanvaTokenResponse>(
+        this.tokenUrl,
+        new URLSearchParams(data).toString(),
+        {
+          headers: {
+            Authorization: `Basic ${credentials}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          timeout: 30000,
+          maxRedirects: 0,
         },
-        timeout: 30000,
-      },
-    );
+      );
 
-    return response.data;
+      return this.validateTokenResponse(response.data);
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+
+      if (axios.isAxiosError(error)) {
+        // Jangan mencatat response body atau token dari Canva.
+        this.logger.warn(
+          `Canva token endpoint failed. HTTP status: ${
+            error.response?.status ?? 'unavailable'
+          }`,
+        );
+
+        throw error;
+      }
+
+      throw error;
+    }
   }
 
   // =========================================
@@ -132,24 +199,47 @@ export class OAuthService {
   // =========================================
 
   async exchangeToken(code: string, state: string) {
+    if (
+      typeof code !== 'string' ||
+      typeof state !== 'string' ||
+      !code.trim() ||
+      !state.trim() ||
+      code.length > 4096 ||
+      state.length !== 64 ||
+      !/^[a-f0-9]{64}$/i.test(state)
+    ) {
+      throw new UnauthorizedException('Invalid OAuth callback parameters');
+    }
+
+    // Lanjutkan kode exchangeToken() yang sudah ada.
+
     const session = await this.prisma.oAuthState.findUnique({
       where: { state },
     });
 
-    if (!session || session.expiresAt < new Date()) {
-      throw new UnauthorizedException('Invalid or expired OAuth state');
+    if (!session || !session.userId) {
+      throw new UnauthorizedException('Invalid OAuth state');
     }
 
-    if (!session.userId) {
+    const now = new Date();
+
+    // Atomic state consumption:
+    // Hanya satu request yang dapat menghapus state valid.
+    const consumed = await this.prisma.oAuthState.deleteMany({
+      where: {
+        state,
+        userId: session.userId,
+        expiresAt: {
+          gt: now,
+        },
+      },
+    });
+
+    if (consumed.count !== 1) {
       throw new UnauthorizedException(
-        'OAuth state is not associated with a user',
+        'OAuth state is invalid, expired, or already used',
       );
     }
-
-    // Pastikan state hanya dapat digunakan sekali.
-    await this.prisma.oAuthState.delete({
-      where: { state },
-    });
 
     let token: CanvaTokenResponse;
 
@@ -163,10 +253,27 @@ export class OAuthService {
       });
     } catch (error) {
       if (axios.isAxiosError(error)) {
-        console.error('Canva OAuth error:', error.response?.data);
+        const status = error.response?.status;
+
+        if (status === 400 || status === 401) {
+          throw new UnauthorizedException(
+            'Canva authorization code is invalid or expired',
+          );
+        }
+
+        throw new BadGatewayException(
+          'Unable to exchange authorization code with Canva',
+        );
       }
 
-      throw new UnauthorizedException('Canva token exchange failed');
+      if (
+        error instanceof BadGatewayException ||
+        error instanceof UnauthorizedException
+      ) {
+        throw error;
+      }
+
+      throw new InternalServerErrorException('Canva authorization failed');
     }
 
     const encryptedAccessToken = TokenEncryption.encrypt(token.access_token);
@@ -177,25 +284,30 @@ export class OAuthService {
 
     const expiresAt = new Date(Date.now() + token.expires_in * 1000);
 
-    // Simpan koneksi berdasarkan userId.
-    await this.prisma.canvaConnection.upsert({
-      where: {
-        userId: session.userId,
-      },
-      create: {
-        userId: session.userId,
-        accessTokenEncrypted: encryptedAccessToken,
-        refreshTokenEncrypted: encryptedRefreshToken,
-        expiresAt,
-        scope: token.scope,
-      },
-      update: {
-        accessTokenEncrypted: encryptedAccessToken,
-        refreshTokenEncrypted: encryptedRefreshToken,
-        expiresAt,
-        scope: token.scope,
-      },
-    });
+    try {
+      await this.prisma.canvaConnection.upsert({
+        where: {
+          userId: session.userId,
+        },
+        create: {
+          userId: session.userId,
+          accessTokenEncrypted: encryptedAccessToken,
+          refreshTokenEncrypted: encryptedRefreshToken,
+          expiresAt,
+          scope: token.scope,
+        },
+        update: {
+          accessTokenEncrypted: encryptedAccessToken,
+          refreshTokenEncrypted: encryptedRefreshToken,
+          expiresAt,
+          scope: token.scope,
+        },
+      });
+    } catch {
+      this.logger.error('Failed to persist Canva connection');
+
+      throw new InternalServerErrorException('Unable to save Canva connection');
+    }
 
     return {
       success: true,
@@ -220,64 +332,125 @@ export class OAuthService {
 
     // Refresh 60 detik sebelum token kedaluwarsa.
     if (connection.expiresAt.getTime() <= Date.now() + 60_000) {
-      return this.refreshAccessToken(userId, connection.refreshTokenEncrypted);
+      return this.refreshAccessToken(userId);
     }
 
-    return TokenEncryption.decrypt(connection.accessTokenEncrypted);
+    try {
+      return TokenEncryption.decrypt(connection.accessTokenEncrypted);
+    } catch {
+      this.logger.error(
+        `Unable to decrypt Canva access token for user ${userId}`,
+      );
+
+      throw new InternalServerErrorException('Unable to read Canva connection');
+    }
   }
 
   // =========================================
   // REFRESH TOKEN BY USER
   // =========================================
 
-  private async refreshAccessToken(
-    userId: string,
-    encryptedRefreshToken: string | null,
-  ): Promise<string> {
-    if (!encryptedRefreshToken) {
-      throw new UnauthorizedException(
-        'Canva refresh token unavailable. Reconnect Canva.',
-      );
-    }
-
+  private async refreshAccessToken(userId: string): Promise<string> {
     try {
-      const refreshToken = TokenEncryption.decrypt(encryptedRefreshToken);
+      return await this.prisma.$transaction(
+        async (tx) => {
+          // PostgreSQL row-level lock.
+          // Request refresh lain untuk user yang sama
+          // harus menunggu transaksi ini selesai.
+          await tx.$queryRaw`
+            SELECT "userId"
+            FROM "CanvaConnection"
+            WHERE "userId" = ${userId}
+            FOR UPDATE
+          `;
 
-      const token = await this.requestToken({
-        grant_type: 'refresh_token',
-        refresh_token: refreshToken,
-        resource: this.mcpResource,
-      });
+          // Baca ulang koneksi setelah memperoleh lock.
+          const connection = await tx.canvaConnection.findUnique({
+            where: { userId },
+          });
 
-      const encryptedAccessToken = TokenEncryption.encrypt(token.access_token);
+          if (!connection) {
+            throw new UnauthorizedException('Canva account is not connected');
+          }
 
-      const encryptedNewRefreshToken = token.refresh_token
-        ? TokenEncryption.encrypt(token.refresh_token)
-        : encryptedRefreshToken;
+          // Mungkin request sebelumnya sudah berhasil refresh.
+          // Tidak perlu melakukan refresh ulang.
+          if (connection.expiresAt.getTime() > Date.now() + 60_000) {
+            return TokenEncryption.decrypt(connection.accessTokenEncrypted);
+          }
 
-      await this.prisma.canvaConnection.update({
-        where: { userId },
-        data: {
-          accessTokenEncrypted: encryptedAccessToken,
-          refreshTokenEncrypted: encryptedNewRefreshToken,
-          expiresAt: new Date(Date.now() + token.expires_in * 1000),
-          scope: token.scope ?? undefined,
+          if (!connection.refreshTokenEncrypted) {
+            throw new UnauthorizedException(
+              'Canva refresh token unavailable. Reconnect Canva.',
+            );
+          }
+
+          const refreshToken = TokenEncryption.decrypt(
+            connection.refreshTokenEncrypted,
+          );
+
+          let token: CanvaTokenResponse;
+
+          try {
+            token = await this.requestToken({
+              grant_type: 'refresh_token',
+              refresh_token: refreshToken,
+              resource: this.mcpResource,
+            });
+          } catch (error) {
+            if (axios.isAxiosError(error)) {
+              const status = error.response?.status;
+
+              if (status === 400 || status === 401) {
+                throw new UnauthorizedException(
+                  'Canva refresh token is invalid. Reconnect Canva.',
+                );
+              }
+
+              throw new BadGatewayException(
+                'Canva token refresh temporarily failed',
+              );
+            }
+
+            throw error;
+          }
+
+          const encryptedAccessToken = TokenEncryption.encrypt(
+            token.access_token,
+          );
+
+          // Pertahankan refresh token lama jika Canva
+          // tidak memberikan refresh token baru.
+          const encryptedRefreshToken = token.refresh_token
+            ? TokenEncryption.encrypt(token.refresh_token)
+            : connection.refreshTokenEncrypted;
+
+          await tx.canvaConnection.update({
+            where: { userId },
+            data: {
+              accessTokenEncrypted: encryptedAccessToken,
+              refreshTokenEncrypted: encryptedRefreshToken,
+              expiresAt: new Date(Date.now() + token.expires_in * 1000),
+              scope: token.scope ?? undefined,
+            },
+          });
+
+          return token.access_token;
         },
-      });
-
-      return token.access_token;
+        {
+          maxWait: 5000,
+          timeout: 40000,
+        },
+      );
     } catch (error) {
-      if (axios.isAxiosError(error)) {
-        console.error('Canva refresh error:', error.response?.data);
-
-        throw new UnauthorizedException(
-          'Canva token refresh failed. Reconnect Canva.',
-        );
-      }
-
-      if (error instanceof UnauthorizedException) {
+      if (
+        error instanceof UnauthorizedException ||
+        error instanceof BadGatewayException
+      ) {
         throw error;
       }
+
+      this.logger.error(`Canva token refresh failed for user ${userId}`);
 
       throw new InternalServerErrorException('Unable to refresh Canva token');
     }
@@ -290,6 +463,10 @@ export class OAuthService {
   async getConnectionStatus(userId: string) {
     const connection = await this.prisma.canvaConnection.findUnique({
       where: { userId },
+      select: {
+        expiresAt: true,
+        scope: true,
+      },
     });
 
     return {
@@ -304,9 +481,17 @@ export class OAuthService {
   // =========================================
 
   async disconnect(userId: string) {
-    await this.prisma.canvaConnection.deleteMany({
-      where: { userId },
-    });
+    await this.prisma.$transaction([
+      // Batalkan OAuth flow yang masih berjalan.
+      this.prisma.oAuthState.deleteMany({
+        where: { userId },
+      }),
+
+      // Hapus koneksi Canva milik pengguna.
+      this.prisma.canvaConnection.deleteMany({
+        where: { userId },
+      }),
+    ]);
 
     return {
       success: true,

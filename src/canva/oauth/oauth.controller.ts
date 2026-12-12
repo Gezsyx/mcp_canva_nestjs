@@ -45,11 +45,7 @@ export class OAuthController {
     @Query('error') error?: string,
   ) {
     if (error) {
-      throw new BadRequestException(error);
-    }
-
-    if (!code || !state) {
-      throw new BadRequestException('Missing authorization code or state');
+      throw new BadRequestException('Canva authorization was denied or failed');
     }
 
     return this.oauthService.exchangeToken(code, state);

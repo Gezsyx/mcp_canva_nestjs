@@ -19,6 +19,10 @@ export class TokenEncryption {
   }
 
   static encrypt(value: string): string {
+    if (typeof value !== 'string' || !value.length) {
+      throw new Error('Token value must not be empty');
+    }
+
     const iv = randomBytes(12);
 
     const cipher = createCipheriv(
@@ -42,24 +46,44 @@ export class TokenEncryption {
   }
 
   static decrypt(value: string): string {
-    const [iv, authTag, encrypted] = value.split(':');
+    if (typeof value !== 'string') {
+      throw new Error('Invalid encrypted token');
+    }
 
-    if (!iv || !authTag || !encrypted) {
+    const parts = value.split(':');
+
+    if (parts.length !== 3) {
       throw new Error('Invalid encrypted token format');
+    }
+
+    const [ivEncoded, tagEncoded, encryptedEncoded] = parts;
+
+    const iv = Buffer.from(ivEncoded, 'base64');
+    const authTag = Buffer.from(tagEncoded, 'base64');
+    const encrypted = Buffer.from(encryptedEncoded, 'base64');
+
+    if (iv.length !== 12) {
+      throw new Error('Invalid encryption IV');
+    }
+
+    if (authTag.length !== 16) {
+      throw new Error('Invalid authentication tag');
+    }
+
+    if (!encrypted.length) {
+      throw new Error('Invalid encrypted payload');
     }
 
     const decipher = createDecipheriv(
       'aes-256-gcm',
       this.getKey(),
-      Buffer.from(iv, 'base64'),
+      iv,
     );
 
-    decipher.setAuthTag(
-      Buffer.from(authTag, 'base64'),
-    );
+    decipher.setAuthTag(authTag);
 
     return Buffer.concat([
-      decipher.update(Buffer.from(encrypted, 'base64')),
+      decipher.update(encrypted),
       decipher.final(),
     ]).toString('utf8');
   }

@@ -20,6 +20,7 @@ model User {
   designJobs      DesignJob[]
 }
 
+
 model OAuthState {
   state      String   @id
   verifier   String   @db.Text
@@ -57,6 +58,7 @@ model DesignJob {
 
   prompt               String   @db.Text
   specification        Json
+  generationInput      Json?
   designResult         Json?
   failure              Json?
 

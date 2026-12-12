@@ -1,7 +1,18 @@
+import {
+  Injectable,
+  Logger,
+  BadGatewayException,
+  GatewayTimeoutException,
+  UnauthorizedException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 
-import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+
+import { TooManyRequestsException } from '../../common/exception/too-many-requests.exception.js';
+
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 @Injectable()
@@ -10,7 +21,59 @@ export class CanvaMcpService {
 
   constructor(private readonly config: ConfigService) {}
 
-  private async connect(accessToken: string) {
+  private handleMcpError(error: unknown) {
+    const err = error as {
+      status?: number;
+      statusCode?: number;
+      code?: string;
+    };
+
+    const status = Number(err?.status ?? err?.statusCode);
+    const code = err?.code;
+
+    if (status === 401 || status === 403) {
+      return new UnauthorizedException(
+        'Autentikasi Canva gagal. Silakan hubungkan kembali akun Canva.',
+      );
+    }
+
+    if (status === 429) {
+      return new TooManyRequestsException(
+        'Batas penggunaan Canva tercapai. Coba kembali nanti.',
+      );
+    }
+
+    if (
+      status === 408 ||
+      status === 504 ||
+      code === 'ETIMEDOUT' ||
+      code === 'ESOCKETTIMEDOUT'
+    ) {
+      return new GatewayTimeoutException(
+        'Canva MCP tidak merespons dalam batas waktu yang tersedia.',
+      );
+    }
+
+    if (
+      code === 'ECONNRESET' ||
+      code === 'ECONNREFUSED' ||
+      code === 'ENOTFOUND' ||
+      status >= 500
+    ) {
+      return new ServiceUnavailableException(
+        'Layanan Canva MCP sedang tidak tersedia.',
+      );
+    }
+
+    return new BadGatewayException(
+      'Terjadi kesalahan ketika berkomunikasi dengan Canva MCP.',
+    );
+  }
+
+  private async withClient<T>(
+    accessToken: string,
+    operation: (client: Client) => Promise<T>,
+  ): Promise<T> {
     const url = this.config.getOrThrow<string>('CANVA_MCP_URL');
 
     const client = new Client({
@@ -18,26 +81,33 @@ export class CanvaMcpService {
       version: '1.0.0',
     });
 
-    const transport = new StreamableHTTPClientTransport(
-      new URL(url),
-      {
-        requestInit: {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
         },
       },
-    );
+    });
 
-    await client.connect(transport);
+    try {
+      await client.connect(transport);
 
-    return client;
+      return await operation(client);
+    } catch (error) {
+      this.logger.warn('Canva MCP request failed.');
+
+      throw this.handleMcpError(error);
+    } finally {
+      try {
+        await client.close();
+      } catch {
+        this.logger.warn('Canva MCP client close failed.');
+      }
+    }
   }
 
   async listTools(accessToken: string) {
-    const client = await this.connect(accessToken);
-
-    try {
+    return this.withClient(accessToken, async (client) => {
       const response = await client.listTools();
 
       this.logger.log(
@@ -45,9 +115,7 @@ export class CanvaMcpService {
       );
 
       return response.tools;
-    } finally {
-      await client.close();
-    }
+    });
   }
 
   async executeTool(
@@ -55,15 +123,32 @@ export class CanvaMcpService {
     toolName: string,
     args: Record<string, unknown>,
   ) {
-    const client = await this.connect(accessToken);
-
-    try {
-      return await client.callTool({
+    return this.withClient(accessToken, async (client) => {
+      const response = await client.callTool({
         name: toolName,
         arguments: args,
       });
-    } finally {
-      await client.close();
-    }
+
+      if (response.isError) {
+        const content = response.content as Array<{
+          type: string;
+          text?: string;
+        }>;
+
+        const errorDetails = content
+          .filter((item) => item.type === 'text')
+          .map((item) => item.text)
+          .filter(Boolean)
+          .join('\n');
+
+        this.logger.error(
+          `Canva MCP tool "${toolName}" returned an error: ${
+            errorDetails.slice(0, 2000) || 'No error details'
+          }`,
+        );
+      }
+
+      return response;
+    });
   }
 }

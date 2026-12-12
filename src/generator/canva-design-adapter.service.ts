@@ -28,7 +28,22 @@ DESIGN TYPE:
 ${spec.designType}
 
 DIMENSIONS:
-${spec.dimensions.width} x ${spec.dimensions.height} ${spec.dimensions.unit}
+- Canvas width: ${spec.dimensions.width}px
+- Canvas height: ${spec.dimensions.height}px
+- Aspect ratio: ${spec.dimensions.width / spec.dimensions.height}
+- Orientation: ${
+  spec.dimensions.width > spec.dimensions.height
+    ? 'Landscape'
+    : spec.dimensions.width < spec.dimensions.height
+      ? 'Portrait'
+      : 'Square'
+}
+
+MANDATORY CANVAS REQUIREMENTS:
+- Use exactly the specified canvas width and height.
+- Preserve the specified aspect ratio and orientation.
+- Do not change, reinterpret, or automatically rotate the canvas dimensions.
+- Ensure the final Canva design uses the requested format.
 
 PURPOSE:
 ${spec.purpose}
