@@ -1,689 +1,533 @@
-# AI Canva Design Generator
+# AI Canva Generator — Backend
 
-Aplikasi generator desain berbasis AI yang mengintegrasikan **NestJS**,
-**Gemini 2.5 Flash**, dan **Canva MCP**. Pengguna dapat mengirim prompt,
-mengunggah gambar referensi, membuat desain Canva yang tetap dapat
-diedit, melihat preview halaman desain, membuka desain di Canva, dan
-mengunduh hasil ekspor PNG.
+Backend REST API untuk aplikasi AI Canva Generator. Aplikasi ini menggunakan NestJS, Prisma, PostgreSQL, Canva MCP, dan 9Router sebagai AI provider untuk menghasilkan spesifikasi desain sebelum membuat desain melalui Canva.
 
-> **Status pengembangan:** autentikasi aplikasi, Canva OAuth per
-> pengguna, integrasi Canva MCP, optimasi prompt Gemini, pembuatan
-> desain, polling job, riwayat desain, upload gambar referensi, preview
-> thumbnail halaman Canva, dan endpoint ekspor PNG telah
-> diimplementasikan. Validasi hasil unduhan PNG masih dalam proses
-> debugging.
+## 1. Tech Stack
 
-## Daftar Isi
+| Teknologi | Kegunaan |
+|---|---|
+| NestJS | Backend REST API |
+| TypeScript | Bahasa pemrograman |
+| PostgreSQL | Database |
+| Prisma ORM | Database ORM |
+| Canva OAuth | Autentikasi akun Canva |
+| Canva MCP | Integrasi pembuatan desain |
+| 9Router | AI model routing |
+| Gemini | Model AI untuk membuat spesifikasi desain |
+| JWT | Autentikasi pengguna |
+| Swagger | Dokumentasi dan pengujian API |
 
--   [Fitur](#fitur)
--   [Teknologi](#teknologi)
--   [Prasyarat](#prasyarat)
--   [Setup Proyek](#setup-proyek)
--   [Konfigurasi Environment](#konfigurasi-environment)
--   [Database](#database)
--   [Menjalankan Aplikasi](#menjalankan-aplikasi)
--   [Swagger](#swagger)
--   [Autentikasi](#autentikasi)
--   [Alur Kerja Generator](#alur-kerja-generator)
--   [Daftar Endpoint](#daftar-endpoint)
--   [Format Request](#format-request)
--   [Preview Desain](#preview-desain)
--   [Upload Gambar Referensi](#upload-gambar-referensi)
--   [Ekspor dan Download PNG](#ekspor-dan-download-png)
--   [Riwayat Desain](#riwayat-desain)
--   [Pengujian End-to-End](#pengujian-end-to-end)
--   [Struktur Data DesignJob](#struktur-data-designjob)
--   [Troubleshooting](#troubleshooting)
--   [Catatan Keamanan](#catatan-keamanan)
+## 2. Requirements
 
-## Fitur
+Pastikan perangkat sudah memiliki:
 
--   Registrasi dan login pengguna menggunakan JWT.
--   Koneksi akun Canva masing-masing pengguna melalui OAuth.
--   Penyimpanan access token dan refresh token Canva dalam bentuk
-    terenkripsi.
--   Akses tools Canva melalui Model Context Protocol (MCP).
--   Optimasi prompt menggunakan Gemini 2.5 Flash.
--   Pembuatan desain melalui satu endpoint generator.
--   Pengaturan gaya, tone, orientasi, dan aspect ratio desain.
--   Upload beberapa gambar referensi ke Canva.
--   Polling status pembuatan desain berdasarkan kebijakan waktu dari
-    Canva.
--   Penyimpanan job dan riwayat desain per pengguna.
--   Preview desain menggunakan thumbnail halaman dari Canva, bukan
-    iframe editor.
--   Tautan untuk membuka desain di editor Canva.
--   Endpoint ekspor desain ke PNG dan pengiriman file sebagai
-    attachment.
+- Node.js (disarankan versi LTS).
+- npm.
+- PostgreSQL atau database PostgreSQL terkelola.
+- Git.
+- Canva Developer Account.
+- 9Router yang sudah berjalan dan memiliki konfigurasi model.
 
-## Teknologi
+## 3. Project Installation
 
--   Node.js dan NestJS
--   TypeScript
--   PostgreSQL
--   Prisma ORM
--   JSON Web Token (JWT) dan Passport
--   Canva OAuth
--   Canva MCP (`https://api.canva.com/connect/v1/mcp`)
--   Gemini 2.5 Flash (`@google/generative-ai`)
--   Axios
--   Swagger / OpenAPI
--   Vitest
+### 3.1 Clone Repository
 
-## Prasyarat
-
-1.  Node.js versi LTS yang kompatibel dengan proyek.
-2.  npm.
-3.  PostgreSQL.
-4.  Akun Canva dan aplikasi Canva yang telah dikonfigurasi untuk OAuth
-    serta akses Canva MCP.
-5.  Gemini API key.
-
-## Setup Proyek
-
-### 1. Masuk ke direktori proyek
-
-``` bash
-cd path/ke/ai-canva-generator
+```bash
+git clone <REPOSITORY_URL>
 ```
 
-### 2. Instal dependensi
+Masuk ke direktori proyek:
 
-``` bash
+```bash
+cd ai-canva-generator
+```
+
+### 3.2 Install Dependencies
+
+```bash
 npm install
 ```
 
-### 3. Siapkan environment
+### 3.3 Environment Configuration
 
-Buat file `.env` di root proyek. Contoh variabel berikut perlu
-disesuaikan dengan nama yang benar-benar dibaca oleh `ConfigService`
-pada source code:
+Buat file `.env` pada root proyek.
 
-``` env
+Salin konfigurasi dari `.env.example`:
+
+```bash
+cp .env.example .env
+```
+
+Pada Windows CMD, gunakan:
+
+```cmd
+copy .env.example .env
+```
+
+Isi konfigurasi `.env`:
+
+```env
+# SERVER
 PORT=3000
 NODE_ENV=development
 
-DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE"
+# DATABASE
+DATABASE_URL="DB_URL"
 
-CANVA_CLIENT_ID="YOUR_CANVA_CLIENT_ID"
-CANVA_CLIENT_SECRET="YOUR_CANVA_CLIENT_SECRET"
-CANVA_REDIRECT_URI="http://127.0.0.1:3000/api/canva/oauth/callback"
-CANVA_MCP_URL="https://api.canva.com/connect/v1/mcp"
+# CANVA OAUTH
+CANVA_CLIENT_ID="CLIENT_ID"
+CANVA_CLIENT_SECRET="CLIENT_SECRET"
+CANVA_REDIRECT_URI=http://127.0.0.1:3000/api/canva/oauth/callback
 
-JWT_SECRET="YOUR_JWT_SECRET"
+# CANVA MCP
+CANVA_MCP_URL=https://api.canva.com/connect/v1/mcp
 
-# Harus berupa 64 karakter hexadecimal (32 byte)
-TOKEN_ENCRYPTION_KEY="YOUR_64_CHARACTER_HEX_KEY"
+# AUTHENTICATION
+JWT_SECRET="JWT_SECRET"
 
-GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
-GEMINI_MODEL="gemini-2.5-flash"
+# TOKEN ENCRYPTION
+# 64 karakter hexadecimal (32 byte)
+TOKEN_ENCRYPTION_KEY="ENCRYPTION_KEY"
 
-FRONTEND_URL="http://localhost:5173"
+# AI PROVIDER - 9ROUTER
+AI_BASE_URL=http://localhost:20128/v1
+AI_API_KEY="9ROUTER_API_KEY"
+AI_MODEL=ai-canva-generator
 ```
 
-Catatan:
+**Keterangan konfigurasi:**
 
--   Pastikan redirect URI sama persis dengan URI yang didaftarkan pada
-    konfigurasi Canva OAuth.
--   `TOKEN_ENCRYPTION_KEY` harus berisi 64 karakter hexadecimal.
--   `GEMINI_MODEL` secara default menggunakan `gemini-2.5-flash` jika
-    implementasi tidak menetapkan nilai lain.
--   Jangan memasukkan secret asli ke README atau repository.
+| Variable | Keterangan |
+|---|---|
+| `PORT` | Port backend |
+| `NODE_ENV` | Environment aplikasi |
+| `DATABASE_URL` | Connection string PostgreSQL |
+| `CANVA_CLIENT_ID` | Client ID aplikasi Canva |
+| `CANVA_CLIENT_SECRET` | Client Secret aplikasi Canva |
+| `CANVA_REDIRECT_URI` | OAuth callback URL |
+| `CANVA_MCP_URL` | Endpoint Canva MCP |
+| `JWT_SECRET` | Secret untuk signing JWT |
+| `TOKEN_ENCRYPTION_KEY` | Kunci enkripsi token OAuth |
+| `AI_BASE_URL` | Base URL API 9Router |
+| `AI_API_KEY` | API key 9Router |
+| `AI_MODEL` | Nama model atau konfigurasi Combo di 9Router |
 
-## Database
+Jangan menggunakan nilai placeholder pada `.env` untuk menjalankan aplikasi.
 
-Pastikan PostgreSQL aktif dan `DATABASE_URL` mengarah ke database yang
-benar.
+## 4. Database Setup
 
-Jalankan migration:
+Proyek menggunakan PostgreSQL dan Prisma ORM.
 
-``` bash
-npx prisma migrate dev
+### 4.1 Configure Database
+
+Pastikan PostgreSQL sudah berjalan dan database sudah tersedia.
+
+Masukkan connection string ke `DATABASE_URL`.
+
+Contoh format:
+
+```env
+DATABASE_URL="postgresql://USER:PASSWORD@HOST:PORT/DATABASE?schema=public"
 ```
 
-Generate Prisma Client:
+Sesuaikan dengan konfigurasi database yang digunakan.
 
-``` bash
+### 4.2 Generate Prisma Client
+
+```bash
 npx prisma generate
 ```
 
-Untuk melihat data selama pengembangan:
+### 4.3 Run Database Migration
 
-``` bash
-npx prisma studio
+Untuk development:
+
+```bash
+npx prisma migrate dev
 ```
 
-Model utama yang digunakan pada alur aplikasi meliputi:
+Jika repository sudah menyediakan migration dan ingin menerapkannya tanpa membuat migration baru:
 
--   `User`: akun pengguna aplikasi.
--   `OAuthState`: state dan PKCE verifier untuk proses OAuth.
--   `CanvaConnection`: koneksi Canva milik pengguna dengan token
-    terenkripsi.
--   `DesignJob`: job generator, status, spesifikasi, hasil, dan
-    informasi polling.
+```bash
+npx prisma migrate deploy
+```
 
-Gambar referensi diunggah ke Canva dan ID media digunakan untuk request
-generate saat itu. Metadata/ID gambar referensi tidak disimpan sebagai
-riwayat asset di database aplikasi.
+**Catatan:** Gunakan migration yang tersedia di repository. Jangan menjalankan kedua perintah tersebut secara sembarangan pada database production.
 
-## Menjalankan Aplikasi
+## 5. 9Router Setup
 
-Mode development:
+Backend menggunakan 9Router sebagai OpenAI-compatible API endpoint.
 
-``` bash
+### 5.1 Start 9Router
+
+Jalankan layanan 9Router dan pastikan API dapat diakses.
+
+Contoh konfigurasi backend:
+
+```env
+AI_BASE_URL=http://localhost:20128/v1
+AI_API_KEY="YOUR_API_KEY"
+AI_MODEL=ai-canva-generator
+```
+
+### 5.2 Configure AI Model
+
+Pada konfigurasi 9Router:
+
+1. Buat atau pilih konfigurasi model Combo.
+2. Gunakan Gemini sebagai provider.
+3. Pastikan API key provider sudah valid.
+4. Berikan nama konfigurasi model `ai-canva-generator`, atau sesuaikan `AI_MODEL` dengan nama yang digunakan.
+5. Pastikan model yang dipilih mendukung format JSON terstruktur yang digunakan backend.
+
+### 5.3 Test 9Router Connection
+
+Periksa daftar model:
+
+```bash
+curl http://localhost:20128/v1/models \
+  -H "Authorization: Bearer YOUR_9ROUTER_API_KEY"
+```
+
+Pastikan konfigurasi `ai-canva-generator` tersedia.
+
+Backend dan 9Router harus dapat saling mengakses. Jika berjalan pada container atau mesin berbeda, sesuaikan `AI_BASE_URL` dengan alamat yang dapat dijangkau backend.
+
+## 6. Canva Developer Setup
+
+### 6.1 Create Canva App
+
+1. Buka Canva Developer Portal.
+2. Buat aplikasi baru.
+3. Konfigurasikan OAuth.
+4. Aktifkan metode integrasi Canva MCP.
+5. Salin Client ID dan Client Secret.
+
+### 6.2 Configure OAuth Redirect URI
+
+Tambahkan redirect URI berikut pada konfigurasi aplikasi Canva:
+
+```text
+http://127.0.0.1:3000/api/canva/oauth/callback
+```
+
+Pastikan nilainya sama dengan `CANVA_REDIRECT_URI` di `.env`.
+
+### 6.3 Configure Scopes
+
+Pastikan scope OAuth yang diperlukan untuk integrasi Canva MCP sudah dikonfigurasi pada aplikasi Canva.
+
+Scope yang digunakan harus sesuai dengan operasi MCP yang dipanggil oleh backend.
+
+### 6.4 Canva MCP Endpoint
+
+Backend menggunakan:
+
+```text
+https://api.canva.com/connect/v1/mcp
+```
+
+Endpoint tersebut dikonfigurasi melalui:
+
+```env
+CANVA_MCP_URL=https://api.canva.com/connect/v1/mcp
+```
+
+## 7. Run Backend
+
+### Development
+
+```bash
 npm run start:dev
 ```
 
-Build:
+### Production Build
 
-``` bash
+```bash
 npm run build
 ```
 
-Mode production:
+### Start Production
 
-``` bash
+```bash
 npm run start:prod
 ```
 
-Backend menggunakan global prefix `/api`. Dengan konfigurasi default,
-base URL adalah:
+Jika berhasil, backend berjalan pada:
 
-``` text
+```text
 http://localhost:3000
 ```
 
-## Swagger
+Swagger API documentation:
 
-Buka:
-
-``` text
+```text
 http://localhost:3000/api/docs
 ```
 
-Swagger digunakan untuk memeriksa route, DTO, skema request/response,
-serta mencoba endpoint. Jika route aktual berbeda, ikuti dokumentasi
-Swagger dari aplikasi yang sedang dijalankan.
+## 8. API Testing
 
-## Autentikasi
+Pengujian API dapat dilakukan menggunakan Swagger UI, Postman, atau Insomnia.
 
-Endpoint yang dilindungi menggunakan JWT aplikasi pada header:
+### 8.1 Authentication
 
-``` http
-Authorization: Bearer YOUR_JWT_ACCESS_TOKEN
+Lakukan registrasi dan login menggunakan endpoint autentikasi yang tersedia pada modul Auth.
+
+Setelah login, gunakan JWT access token untuk mengakses endpoint yang dilindungi.
+
+Header:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
 ```
 
-Ada dua jenis token yang berbeda:
-
--   **JWT aplikasi** digunakan frontend/Postman untuk mengakses backend.
--   **Canva OAuth access token** dikelola backend untuk mengakses Canva
-    MCP dan tidak dikirim oleh frontend sebagai token autentikasi
-    aplikasi.
-
-Setiap pengguna perlu menghubungkan akun Canva miliknya melalui alur
-OAuth sebelum menggunakan fitur Canva.
-
-## Alur Kerja Generator
-
-1.  Pengguna login dan memperoleh JWT aplikasi.
-2.  Pengguna menghubungkan akun Canva melalui OAuth.
-3.  Frontend mengirim prompt dan pengaturan desain ke
-    `POST /api/generator`.
-4.  Backend meminta Gemini mengoptimalkan prompt menjadi spesifikasi
-    desain.
-5.  Adapter mengubah spesifikasi menjadi brief yang dapat digunakan
-    Canva.
-6.  Backend menjalankan Canva MCP `create-design`.
-7.  Job disimpan ke database dan backend mengembalikan `jobId` internal.
-8.  Frontend memanggil endpoint status setelah menunggu sesuai instruksi
-    polling.
-9.  Backend memeriksa status job Canva dan memperbarui data job.
-10. Jika selesai, backend mengambil thumbnail halaman menggunakan tool
-    MCP `get-design-pages`.
-11. Frontend menampilkan preview dan tautan edit Canva.
-
-Tombol **Generate** dan **Regenerate** menggunakan endpoint yang sama,
-yaitu `POST /api/generator`. Setiap request membuat job desain baru; job
-sebelumnya tetap tersedia di riwayat.
-
-## Daftar Endpoint
-
-Semua endpoint menggunakan base URL `http://localhost:3000`. Endpoint
-yang dilindungi memerlukan JWT aplikasi.
-
-  ------------------------------------------------------------------------------------
-  Method                  Endpoint                             Kegunaan
-  ----------------------- ------------------------------------ -----------------------
-  `POST`                  `/api/generator`                     Membuat desain baru
-                                                               atau regenerate dengan
-                                                               membuat job baru
-
-  `GET`                   `/api/generator/:jobId`              Memeriksa status job
-                                                               dan mengambil hasil
-                                                               desain/preview
-
-  `GET`                   `/api/generator/history`             Mengambil riwayat
-                                                               desain pengguna
-
-  `GET`                   `/api/generator/history/:jobId`      Mengambil detail job
-                                                               dari riwayat
-
-  `GET`                   `/api/generator/:jobId/export/png`   Mengekspor dan
-                                                               mengunduh desain
-                                                               sebagai PNG
-
-  `POST`                  `/api/canva/assets/upload`           Mengunggah satu gambar
-                                                               referensi ke Canva
-
-  `GET`                   `/api/canva/tools`                   Melihat tools Canva MCP
-                                                               yang tersedia
-
-  `POST`                  `/api/gemini/optimize`               Mengoptimalkan prompt
-                                                               menjadi DesignSpec
-  ------------------------------------------------------------------------------------
-
-Route autentikasi dan Canva OAuth juga tersedia. Gunakan Swagger untuk
-melihat path dan skema request aktual dari controller tersebut.
-
-## Format Request
-
-### 1. Generate atau regenerate desain
-
-``` http
-POST /api/generator
-Authorization: Bearer YOUR_JWT_ACCESS_TOKEN
-Content-Type: application/json
-```
-
-Contoh body berdasarkan payload frontend:
-
-``` json
-{
-  "prompt": "Buat poster promosi coffee shop dengan diskon 20%",
-  "preferredStyle": "Modern Minimalist",
-  "tone": "Friendly",
-  "orientation": "Portrait",
-  "aspectRatio": "4:5",
-  "references": [
-    "CANVA_MEDIA_ID_1",
-    "CANVA_MEDIA_ID_2"
-  ]
-}
-```
-
-Field payload frontend:
-
-  -----------------------------------------------------------------------
-  Field                   Tipe                    Keterangan
-  ----------------------- ----------------------- -----------------------
-  `prompt`                `string`                Deskripsi desain yang
-                                                  ingin dibuat
-
-  `preferredStyle`        `string`                Gaya visual
-
-  `tone`                  `string`                Tone atau nuansa
-                                                  komunikasi
-
-  `orientation`           `string`                Orientasi desain
-
-  `aspectRatio`           `string`                Rasio desain
-
-  `references`            `string[]`              ID media referensi
-                                                  hasil upload ke Canva;
-                                                  opsional
-  -----------------------------------------------------------------------
-
-Rasio yang telah digunakan pada alur frontend:
-
--   `1:1`
--   `4:5`
--   `9:16`
--   `5:4`
--   `16:9`
-
-Pemetaan format Canva yang telah diterapkan:
-
-  Aspect ratio   Format Canva
-  -------------- -------------------------
-  `1:1`          Instagram Post
-  `4:5`          Instagram Portrait Post
-  `9:16`         Instagram Story
-  `5:4`          Photo (Landscape)
-  `16:9`         Presentation (16:9)
-
-Sesuaikan nama field dan validasi dengan DTO backend yang aktif apabila
-implementasi berubah. Jangan mengirim field yang tidak diizinkan oleh
-`ValidationPipe`.
-
-Respons generate mengandung `data.jobId`, status awal, spesifikasi, dan
-instruksi polling. `jobId` tersebut merupakan ID internal database
-aplikasi, bukan Canva job ID.
-
-### 2. Memeriksa status job
-
-``` http
-GET /api/generator/DATABASE_JOB_ID
-Authorization: Bearer YOUR_JWT_ACCESS_TOKEN
-```
-
-Ganti `DATABASE_JOB_ID` dengan `data.jobId` dari respons generate.
-
-Status yang dapat dijumpai:
-
-  Status               Arti
-  -------------------- ------------------------------------------------
-  `pending`            Job menunggu atau masih diproses
-  `in_progress`        Canva sedang memproses desain
-  `polled_too_early`   Polling dilakukan sebelum waktu yang diizinkan
-  `completed`          Desain berhasil dibuat
-  `failed`             Pembuatan desain gagal
-
-Ikuti `retryAfterSeconds` atau informasi `polling.waitSeconds` yang
-dikembalikan backend. Jangan melakukan polling lebih cepat dari
-instruksi tersebut.
-
-Ketika job selesai, data desain dapat berisi `id`, `url`, `edit_url`,
-dan `pages`. Setiap item `pages` berisi indeks halaman serta URL dan
-dimensi thumbnail.
-
-## Preview Desain
-
-Preview menggunakan thumbnail halaman dari Canva MCP `get-design-pages`.
-Implementasi ini tidak menggunakan iframe editor Canva karena halaman
-Canva membatasi embedding melalui Content Security Policy
-(`frame-ancestors`).
-
-Data preview dikembalikan di dalam objek `design.pages` pada respons
-status job. Frontend menampilkan thumbnail untuk setiap halaman dan
-menyediakan tautan **Edit di Canva** melalui `edit_url`.
-
-Preview thumbnail merupakan gambar pratinjau halaman, bukan editor Canva
-interaktif.
-
-## Upload Gambar Referensi
-
-Endpoint upload menerima satu file per request:
-
-``` http
-POST /api/canva/assets/upload
-Authorization: Bearer YOUR_JWT_ACCESS_TOKEN
-Content-Type: multipart/form-data
-```
-
-Nama field multipart:
-
-``` text
-file
-```
-
-Ketentuan upload yang diterapkan:
-
--   Format gambar: JPEG, PNG, atau WebP.
--   Ukuran maksimum: 10 MB per file.
--   Upload dilakukan ke Canva melalui backend.
--   Respons menyediakan `mediaId` dari Canva.
-
-Untuk beberapa gambar, frontend mengirim satu request upload untuk
-setiap file, mengumpulkan `mediaId`, lalu mengirim daftar ID tersebut
-pada field `references` di `POST /api/generator`.
-
-Contoh frontend:
-
-``` ts
-const formData = new FormData();
-formData.append("file", file, file.name);
-
-const response = await api.post("/canva/assets/upload", formData);
-const mediaId = response.data.data.mediaId;
-```
-
-Jangan menetapkan header `Content-Type: multipart/form-data` secara
-manual pada Axios. Biarkan Axios/browser membuat boundary multipart
-secara otomatis.
-
-ID media referensi digunakan untuk proses generate saat itu dan tidak
-disimpan sebagai metadata asset di database aplikasi.
-
-## Ekspor dan Download PNG
-
-Endpoint ekspor:
-
-``` http
-GET /api/generator/DATABASE_JOB_ID/export/png
-Authorization: Bearer YOUR_JWT_ACCESS_TOKEN
-```
-
-Endpoint ini:
-
-1.  Memastikan job berstatus `completed` dan dimiliki pengguna yang
-    sedang login.
-2.  Meminta format ekspor yang didukung melalui Canva MCP
-    `get-export-formats`.
-3.  Memanggil Canva MCP `export-design` dengan format PNG.
-4.  Mengambil file dari URL unduhan sementara yang diberikan Canva.
-5.  Mengirim data file sebagai respons binary dengan
-    `Content-Type: image/png` dan `Content-Disposition: attachment`.
-
-Frontend harus meminta respons sebagai `Blob`, bukan JSON:
-
-``` ts
-async exportPng(jobId: string): Promise<Blob> {
-  const response = await api.get(
-    `/generator/${jobId}/export/png`,
-    { responseType: "blob" },
-  );
-
-  return response.data;
-}
-```
-
-Contoh proses download di browser:
-
-``` ts
-const blob = await generatorService.exportPng(jobId);
-
-if (blob.size === 0) {
-  throw new Error("File PNG kosong.");
-}
-
-const downloadUrl = window.URL.createObjectURL(blob);
-const link = document.createElement("a");
-
-link.href = downloadUrl;
-link.download = `design-${jobId}.png`;
-
-document.body.appendChild(link);
-link.click();
-link.remove();
-
-window.setTimeout(() => {
-  window.URL.revokeObjectURL(downloadUrl);
-}, 1000);
-```
-
-**Catatan status:** endpoint ekspor telah diimplementasikan, tetapi
-validitas file hasil unduhan masih perlu diverifikasi. Jika file PNG
-berukuran sangat kecil atau tidak dapat dibuka, periksa log backend
-untuk status HTTP, `Content-Type`, ukuran buffer, dan signature PNG.
-File PNG valid harus diawali signature byte:
-
-``` text
-89 50 4E 47 0D 0A 1A 0A
-```
-
-Jangan menganggap file berhasil diekspor hanya karena endpoint
-mengembalikan status sukses; pastikan byte yang diterima benar-benar
-merupakan file PNG.
-
-## Riwayat Desain
-
-Riwayat menyimpan job desain yang dibuat pengguna. Implementasi
-mendukung pagination, filter status, pencarian prompt, dan pengurutan
-sesuai parameter yang disediakan service/controller.
+### 8.2 Canva OAuth
+
+Endpoint yang tersedia:
+
+| Method | Endpoint | Kegunaan |
+|---|---|---|
+| GET | `/api/canva/oauth/connect` | Membuat URL OAuth Canva |
+| GET | `/api/canva/oauth/callback` | Menangani callback OAuth |
+| GET | `/api/canva/oauth/status` | Memeriksa status koneksi |
+| DELETE | `/api/canva/oauth/disconnect` | Memutus koneksi Canva |
+
+Pengujian:
+
+1. Login ke backend.
+2. Panggil endpoint connect.
+3. Buka URL otorisasi Canva.
+4. Login dan berikan izin.
+5. Pastikan callback berhasil.
+6. Periksa status koneksi Canva.
+
+### 8.3 Generate Design
 
 Endpoint:
 
-``` http
-GET /api/generator/history
-GET /api/generator/history/DATABASE_JOB_ID
+```http
+POST /api/generator
 ```
 
-Parameter query yang tersedia pada service meliputi:
+Header:
 
--   `page`
--   `limit`
--   `status`
--   `search`
--   `sort`
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
 
-Nilai default pagination adalah halaman pertama dengan 10 item, dan
-urutan default terbaru terlebih dahulu. Periksa Swagger untuk nama
-parameter dan format respons aktual.
+Contoh request:
 
-## Pengujian End-to-End
+```json
+{
+  "prompt": "Buat poster promosi kopi dengan gaya minimalis.",
+  "designType": "poster",
+  "targetAudience": "Mahasiswa",
+  "preferredStyle": "Minimal",
+  "tone": "Casual",
+  "orientation": "Portrait",
+  "aspectRatio": "4:5"
+}
+```
 
-1.  Jalankan PostgreSQL dan backend.
-2.  Register akun aplikasi dan login.
-3.  Simpan JWT aplikasi dari respons login.
-4.  Hubungkan akun Canva melalui OAuth.
-5.  Panggil `GET /api/canva/tools` dan pastikan daftar tools MCP dapat
-    diambil.
-6.  Upload satu atau beberapa gambar referensi melalui
-    `POST /api/canva/assets/upload` jika diperlukan.
-7.  Kirim prompt dan pengaturan desain melalui `POST /api/generator`.
-8.  Simpan `data.jobId` dari respons.
-9.  Tunggu sesuai instruksi polling, lalu panggil
-    `GET /api/generator/:jobId`.
-10. Ulangi polling sesuai `retryAfterSeconds` sampai status `completed`
-    atau `failed`.
-11. Jika selesai, pastikan preview halaman muncul dan tautan edit Canva
-    tersedia.
-12. Uji download melalui `GET /api/generator/:jobId/export/png`; buka
-    file untuk memastikan PNG valid.
-13. Periksa `GET /api/generator/history` dan detail job.
-14. Uji isolasi data dengan mencoba mengakses job milik akun lain;
-    pengguna lain tidak boleh dapat membaca job tersebut.
+Contoh konfigurasi lain yang dapat digunakan:
 
-## Struktur Data DesignJob
+- `preferredStyle`: `Realistic`, `Illustration`, `Minimal`, `Vibrant`.
+- `tone`: `Professional`, `Casual`, `Playful`.
+- `orientation`: `Landscape`, `Portrait`.
+- `aspectRatio`: `1:1`, `4:5`, `9:16`, `5:4`, `16:9`.
 
-Model `DesignJob` menyimpan data proses generator. Kolom utama:
+Pastikan akun Canva sudah terhubung sebelum melakukan Generate.
 
-  -----------------------------------------------------------------------
-  Kolom                               Kegunaan
-  ----------------------------------- -----------------------------------
-  `id`                                ID internal job aplikasi
+### 8.4 Check Job Status
 
-  `userId`                            Pemilik job
+Endpoint:
 
-  `canvaJobId`                        ID job dari Canva
+```http
+GET /api/generator/:jobId
+```
 
-  `continuationToken`                 Token lanjutan polling Canva; hanya
-                                      untuk backend dan disimpan
-                                      terenkripsi
+Contoh:
 
-  `status`                            Status proses pembuatan desain
+```http
+GET /api/generator/JOB_ID
+```
 
-  `prompt`                            Prompt pengguna
+Digunakan untuk memeriksa status proses pembuatan desain.
 
-  `specification`                     DesignSpec hasil Gemini
+### 8.5 Design History
 
-  `designResult`                      Informasi desain hasil Canva
+Endpoint:
 
-  `failure`                           Detail kegagalan jika ada
+```http
+GET /api/generator/history
+```
 
-  `pollingWaitSeconds`                Durasi tunggu polling
+Mengambil riwayat desain milik pengguna yang sedang login.
 
-  `nextPollAt`                        Waktu paling awal polling
-                                      berikutnya
+### 8.6 Design Detail
 
-  `createdAt`                         Waktu job dibuat
+Endpoint:
 
-  `updatedAt`                         Waktu job terakhir diperbarui
+```http
+GET /api/generator/history/:jobId
+```
 
-  `completedAt`                       Waktu job selesai
-  -----------------------------------------------------------------------
+Mengambil detail desain berdasarkan job ID.
 
-Data gambar referensi tidak perlu disimpan pada `DesignJob` sebagai
-metadata asset. ID referensi hanya diteruskan untuk request generate
-yang sedang berlangsung.
+### 8.7 Export Design PNG
 
-## Troubleshooting
+Endpoint:
 
-  -----------------------------------------------------------------------
-  Masalah                             Hal yang perlu diperiksa
-  ----------------------------------- -----------------------------------
-  `401 Unauthorized`                  JWT hilang, salah, atau kedaluwarsa
+```http
+GET /api/generator/:jobId/export/png
+```
 
-  `403 Forbidden`                     Periksa guard, izin, dan
-                                      konfigurasi akses
+Digunakan untuk mengunduh desain Canva dalam format PNG.
 
-  Prisma gagal terhubung              Periksa PostgreSQL dan
-                                      `DATABASE_URL`
+### 8.8 Reference Image Upload
 
-  Tabel tidak ditemukan               Jalankan migration dan
-                                      `npx prisma generate`
+Gunakan endpoint upload gambar Canva yang tersedia pada modul Canva Asset.
 
-  Gemini gagal                        Periksa API key, nama model, dan
-                                      kuota
+Endpoint dan field multipart mengikuti konfigurasi aktual controller upload.
 
-  Canva OAuth gagal                   Periksa client ID, client secret,
-                                      redirect URI, scope, dan callback
+Format gambar yang didukung:
 
-  Canva MCP gagal                     Periksa koneksi, `CANVA_MCP_URL`,
-                                      dan status token OAuth
+- JPEG
+- PNG
+- WebP
 
-  Upload gambar gagal                 Pastikan field multipart bernama
-                                      `file`, MIME didukung, ukuran tidak
-                                      melebihi 10 MB, dan jangan set
-                                      multipart Content-Type secara
-                                      manual
+Batas ukuran file:
 
-  Preview tidak muncul                Pastikan job completed, tool MCP
-                                      yang dipanggil bernama
-                                      `get-design-pages`, dan respons
-                                      memiliki `items[].thumbnail.url`
+```text
+10 MB per gambar
+```
 
-  Iframe Canva ditolak                Canva membatasi embedding editor
-                                      melalui CSP; gunakan thumbnail
-                                      `get-design-pages` dan tautan edit
-                                      Canva
+Setelah upload berhasil, backend mengembalikan `mediaId` dari Canva.
 
-  Download PNG corrupt atau sangat    Periksa status dan header respons
-  kecil                               URL ekspor Canva, ukuran buffer,
-                                      isi awal respons, serta signature
-                                      PNG
+## 9. Automated Testing
 
-  Job belum selesai                   Tunggu sesuai polling policy yang
-                                      dikembalikan backend
+Jalankan unit test:
 
-  `404 Design job`                    Pastikan ID benar dan job dimiliki
-                                      pengguna yang login
+```bash
+npm run test
+```
 
-  Respons MCP tidak sesuai            Periksa `structuredContent` atau
-                                      text content dari respons MCP
-  -----------------------------------------------------------------------
+Jalankan unit test dengan watch mode:
 
-## Catatan Keamanan
+```bash
+npm run test:watch
+```
 
--   Jangan commit file `.env`.
--   Gunakan JWT aplikasi untuk autentikasi API.
--   Jangan mengirim Canva OAuth access token ke frontend.
--   Simpan access token dan refresh token Canva dalam bentuk
-    terenkripsi.
--   `TOKEN_ENCRYPTION_KEY` harus dijaga kerahasiaannya.
--   Continuation token Canva hanya boleh digunakan oleh backend.
--   Jangan mengembalikan token OAuth atau continuation token dalam
-    respons API.
--   Pastikan query job selalu membatasi data berdasarkan `userId`.
--   Validasi MIME type, signature file, dan ukuran file upload.
--   Gunakan HTTPS pada deployment.
--   Hapus atau nonaktifkan endpoint debug sebelum production.
--   Jangan menampilkan API key atau secret di log.
+Jalankan test dengan coverage:
 
-## Catatan Pengembangan
+```bash
+npm run test:cov
+```
 
-Dokumentasi ini diperbarui berdasarkan implementasi dan alur yang telah
-dibahas. Nama route, DTO, variabel environment, dan detail respons dapat
-berubah mengikuti source code terbaru. Gunakan Swagger serta
-implementasi controller/service sebagai acuan akhir jika terdapat
-perbedaan.
+Jalankan end-to-end test:
+
+```bash
+npm run test:e2e
+```
+
+Perintah tersebut mengikuti script standar NestJS. Pastikan script yang digunakan tersedia pada `package.json`.
+
+## 10. Troubleshooting
+
+### Database Connection Error
+
+Periksa:
+
+- PostgreSQL sedang berjalan.
+- `DATABASE_URL` sudah benar.
+- Username dan password database valid.
+- Database sudah dibuat.
+- Migration sudah diterapkan.
+
+### Prisma Client Error
+
+Jalankan:
+
+```bash
+npx prisma generate
+```
+
+### 9Router Connection Error
+
+Periksa:
+
+- 9Router sudah berjalan.
+- `AI_BASE_URL` benar.
+- `AI_API_KEY` valid.
+- Model `ai-canva-generator` tersedia.
+- Provider Gemini memiliki kuota yang cukup.
+
+### AI Provider Error
+
+Jika muncul HTTP 401 atau 403, periksa API key dan autentikasi provider.
+
+Jika muncul HTTP 429, periksa rate limit atau kuota provider.
+
+Jika muncul HTTP 402, periksa saldo atau kredit provider yang digunakan.
+
+### Canva OAuth Error
+
+Periksa:
+
+- Client ID dan Client Secret.
+- Redirect URI harus sama dengan konfigurasi Canva Developer Portal.
+- Scope OAuth sudah sesuai.
+- Aplikasi Canva sudah dikonfigurasi dengan benar.
+
+### Canva MCP Error
+
+Periksa:
+
+- Akun Canva sudah terhubung.
+- Token OAuth masih valid.
+- Operasi MCP yang dipanggil tersedia.
+- Akun Canva memiliki izin dan AI credits yang mencukupi.
+
+### Image Upload Error
+
+Periksa:
+
+- Format gambar JPEG, PNG, atau WebP.
+- Ukuran gambar tidak melebihi 10 MB.
+- File berhasil dibaca oleh backend.
+- Upload URL dari Canva masih valid.
+
+## 11. Security Notes
+
+- Jangan mengunggah file `.env` ke repository.
+- Jangan membagikan API key dan Client Secret.
+- Gunakan `.env.example` hanya untuk dokumentasi konfigurasi.
+- Gunakan `JWT_SECRET` yang kuat.
+- Gunakan `TOKEN_ENCRYPTION_KEY` berupa 64 karakter hexadecimal.
+- Jangan menyimpan token OAuth dalam bentuk plaintext.
+- Validasi file gambar sebelum diproses atau diunggah.
+
+## 12. Project Status
+
+Fitur utama yang sudah tersedia:
+
+- User authentication menggunakan JWT.
+- Canva OAuth connect dan disconnect.
+- Canva MCP integration.
+- AI prompt optimization melalui 9Router.
+- Generate Canva design.
+- Design job status dan polling.
+- Design history dan detail.
+- Export desain ke PNG.
+- Upload reference image ke Canva.
+
+**Planned enhancement: Reference Image Awareness**
+
+Pengembangan berikutnya adalah analisis gambar referensi menggunakan Gemini Vision saat proses upload, penyimpanan hasil analisis sementara, dan penggunaan hasil tersebut saat Generate.
+
+---
+
+## License
+
+Private project. All rights reserved.
