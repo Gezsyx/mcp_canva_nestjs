@@ -131,27 +131,27 @@ export class GeneratorController {
   // ==========================================
 
   @Get(':jobId/export/png')
-@ApiOperation({
-  summary: 'Download Canva design as PNG',
-})
-async exportDesignPng(
-  @Req() req: AuthenticatedRequest,
-  @Param('jobId') jobId: string,
-  @Res() res: Response,
-) {
-  const result = await this.generatorService.exportDesignPng(
-    req.user.userId,
-    jobId,
-  );
+  @ApiOperation({
+    summary: 'Download Canva design as PNG',
+  })
+  async exportDesignPng(
+    @Req() req: AuthenticatedRequest,
+    @Param('jobId') jobId: string,
+    @Res() res: Response,
+  ) {
+    const result = await this.generatorService.exportDesignPng(
+      req.user.userId,
+      jobId,
+    );
 
-  res.set({
-    'Content-Type': result.contentType,
-    'Content-Disposition': `attachment; filename="${result.filename}"`,
-    'Content-Length': result.buffer.length,
-  });
+    res.set({
+      'Content-Type': result.contentType,
+      'Content-Disposition': `attachment; filename="${result.filename}"`,
+      'Content-Length': result.buffer.length,
+    });
 
-  return res.send(result.buffer);
-}
+    return res.send(result.buffer);
+  }
 
   // ==========================================
   // JOB STATUS

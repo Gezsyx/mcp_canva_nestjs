@@ -14,10 +14,16 @@ async function bootstrap() {
   const port = config.getOrThrow<number>('PORT');
   const frontendUrl = config.get<string>('FRONTEND_URL');
 
+  const frontendOrigins = [
+    process.env.FRONTEND_URL || 'http://localhost:5173',
+    'http://localhost:5000',
+  ];
+  
   app.setGlobalPrefix('api');
 
+
   app.enableCors({
-    origin: frontendUrl || 'http://localhost:5173',
+    origin: frontendOrigins,
     credentials: true,
   });
 

@@ -64,17 +64,11 @@ export class CanvaController {
         fileSize: 10 * 1024 * 1024,
       },
       fileFilter: (_req, file, callback) => {
-        const allowedTypes = [
-          'image/jpeg',
-          'image/png',
-          'image/webp',
-        ];
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
 
         if (!allowedTypes.includes(file.mimetype)) {
           return callback(
-            new BadRequestException(
-              'Format gambar harus JPG, PNG, atau WebP.',
-            ),
+            new BadRequestException('Format gambar harus JPG, PNG, atau WebP.'),
             false,
           );
         }
@@ -114,22 +108,16 @@ export class CanvaController {
     @UploadedFile() file: Express.Multer.File,
   ) {
     if (!file) {
-      throw new BadRequestException(
-        'File gambar wajib diunggah.',
-      );
+      throw new BadRequestException('File gambar wajib diunggah.');
     }
 
-    return this.assetService.uploadImage(
-      this.getUserId(req),
-      file,
-    );
+    return this.assetService.uploadImage(this.getUserId(req), file);
   }
 
   @Get('tools')
   @ApiOperation({
     summary: 'Get available Canva MCP tools',
-    description:
-      'Mengambil daftar tools Canva MCP yang tersedia.',
+    description: 'Mengambil daftar tools Canva MCP yang tersedia.',
   })
   async getTools(@Req() req: AuthenticatedRequest) {
     return this.canvaService.getTools(this.getUserId(req));
@@ -138,8 +126,7 @@ export class CanvaController {
   @Post('execute')
   @ApiOperation({
     summary: 'Execute Canva MCP tool',
-    description:
-      'Menjalankan tool Canva MCP berdasarkan nama dan arguments.',
+    description: 'Menjalankan tool Canva MCP berdasarkan nama dan arguments.',
   })
   async executeTool(
     @Req() req: AuthenticatedRequest,
@@ -155,8 +142,7 @@ export class CanvaController {
   @Get('brand-kits')
   @ApiOperation({
     summary: 'Get Canva Brand Kits',
-    description:
-      'Mengambil daftar Brand Kit dari akun Canva pengguna.',
+    description: 'Mengambil daftar Brand Kit dari akun Canva pengguna.',
   })
   async getBrandKits(@Req() req: AuthenticatedRequest) {
     return this.canvaService.execute(

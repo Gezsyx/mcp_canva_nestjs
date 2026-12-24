@@ -28,7 +28,9 @@ export class CanvaMcpService {
       code?: string;
     };
 
-    const status = Number(err?.status ?? err?.statusCode);
+    const status = Number(
+      err?.status ?? err?.statusCode ?? (err as any)?.response?.status,
+    );
     const code = err?.code;
 
     if (status === 401 || status === 403) {
@@ -94,7 +96,39 @@ export class CanvaMcpService {
 
       return await operation(client);
     } catch (error) {
-      this.logger.warn('Canva MCP request failed.');
+      const err = error as {
+        name?: string;
+        message?: string;
+        code?: string | number;
+        status?: number;
+        statusCode?: number;
+        cause?: unknown;
+        response?: {
+          status?: number;
+          data?: unknown;
+        };
+      };
+
+      this.logger.error(
+        'Canva MCP request failed.',
+        error instanceof Error ? error.stack : undefined,
+        CanvaMcpService.name,
+      );
+
+      this.logger.error(
+        JSON.stringify({
+          name: err?.name,
+          message: err?.message,
+          code: err?.code,
+          status: err?.status,
+          statusCode: err?.statusCode,
+          responseStatus: err?.response?.status,
+          responseData: err?.response?.data,
+          cause: err?.cause instanceof Error ? err.cause.message : err?.cause,
+        }),
+        undefined,
+        CanvaMcpService.name,
+      );
 
       throw this.handleMcpError(error);
     } finally {
