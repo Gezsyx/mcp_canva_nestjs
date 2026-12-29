@@ -7,6 +7,7 @@ import { CanvaModule } from './canva/canva.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { GeminiModule } from './gemini/gemini.module.js';
 import { GeneratorModule } from './generator/generator.module.js';
+import { ChatModule } from './chat/chat.module.js';
 
 import { validateEnv } from './config/env.validation.js';
 
@@ -23,6 +24,7 @@ import { validateEnv } from './config/env.validation.js';
     AuthModule,
     GeminiModule,
     GeneratorModule,
+    ChatModule,
   ],
 })
 export class AppModule {}

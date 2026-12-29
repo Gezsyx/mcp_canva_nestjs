@@ -18,7 +18,10 @@ export function validateEnv(config: Environment): Environment {
     'CANVA_MCP_URL',
     'JWT_SECRET',
     'TOKEN_ENCRYPTION_KEY',
-    'GEMINI_API_KEY',
+    'AI_BASE_URL',
+    'AI_API_KEY',
+    'AI_MODEL',
+    'VIBR_AI_INTERNAL_API_KEY',
   ];
 
   for (const key of requiredVariables) {
@@ -55,6 +58,36 @@ export function validateEnv(config: Environment): Environment {
 
   validateUrl(config.CANVA_REDIRECT_URI as string, 'CANVA_REDIRECT_URI');
   validateUrl(config.CANVA_MCP_URL as string, 'CANVA_MCP_URL');
+  validateUrl(config.AI_BASE_URL as string, 'AI_BASE_URL');
+
+  const aiTimeoutMs = Number(config.AI_TIMEOUT_MS ?? 120000);
+  if (
+    !Number.isInteger(aiTimeoutMs) ||
+    aiTimeoutMs < 1000 ||
+    aiTimeoutMs > 600000
+  ) {
+    throw new Error(
+      'AI_TIMEOUT_MS must be an integer between 1000 and 600000',
+    );
+  }
+
+  const vibrAiAgentUrl =
+    typeof config.VIBR_AI_AGENT_URL === 'string' &&
+    config.VIBR_AI_AGENT_URL.trim()
+      ? config.VIBR_AI_AGENT_URL.trim()
+      : 'http://127.0.0.1:8000';
+  validateUrl(vibrAiAgentUrl, 'VIBR_AI_AGENT_URL');
+
+  const vibrAiTimeoutMs = Number(config.VIBR_AI_TIMEOUT_MS ?? 120000);
+  if (
+    !Number.isInteger(vibrAiTimeoutMs) ||
+    vibrAiTimeoutMs < 1000 ||
+    vibrAiTimeoutMs > 600000
+  ) {
+    throw new Error(
+      'VIBR_AI_TIMEOUT_MS must be an integer between 1000 and 600000',
+    );
+  }
 
   if (config.FRONTEND_URL) {
     validateUrl(config.FRONTEND_URL as string, 'FRONTEND_URL');
@@ -66,6 +99,8 @@ export function validateEnv(config: Environment): Environment {
     ...config,
     NODE_ENV: nodeEnv,
     PORT: port,
-    GEMINI_MODEL: config.GEMINI_MODEL || 'gemini-2.5-flash',
+    AI_TIMEOUT_MS: aiTimeoutMs,
+    VIBR_AI_AGENT_URL: vibrAiAgentUrl,
+    VIBR_AI_TIMEOUT_MS: vibrAiTimeoutMs,
   };
 }

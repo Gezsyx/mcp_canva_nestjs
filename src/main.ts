@@ -33,9 +33,10 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('AI Canva Generator API')
-    .setDescription('REST API for Canva MCP integration')
+    .setDescription('REST API for Canva MCP and Vibr AI Chat integration')
     .setVersion('1.0')
     .addTag('Canva')
+    .addTag('Chat')
     .addBearerAuth()
     .build();
 

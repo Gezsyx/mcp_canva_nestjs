@@ -2,40 +2,44 @@ import {
   Injectable,
   BadGatewayException,
   GatewayTimeoutException,
-  InternalServerErrorException,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import axios from 'axios';
 
 import { OptimizePromptDto } from './dto/optimize-prompt.dto.js';
 import { DesignSpec } from './interfaces/design-spec.interface.js';
 import { TooManyRequestsException } from '../common/exception/too-many-requests.exception.js';
 
+interface ChatCompletionResponse {
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+    };
+  }>;
+}
+
 @Injectable()
 export class GeminiService {
-  private readonly genAI: GoogleGenerativeAI;
+  private readonly logger = new Logger(GeminiService.name);
+
+  private readonly aiBaseUrl: string;
+  private readonly aiApiKey: string;
   private readonly modelName: string;
+  private readonly timeoutMs: number;
 
   constructor(config: ConfigService) {
-    this.genAI = new GoogleGenerativeAI(
-      config.getOrThrow<string>('GEMINI_API_KEY'),
-    );
-
-    this.modelName = config.get<string>('GEMINI_MODEL') ?? 'gemini-2.5-flash';
+    const rawBaseUrl = config.getOrThrow<string>('AI_BASE_URL');
+    this.aiBaseUrl = rawBaseUrl.replace(/\/+$/, '');
+    this.aiApiKey = config.getOrThrow<string>('AI_API_KEY');
+    this.modelName = config.getOrThrow<string>('AI_MODEL');
+    this.timeoutMs = config.get<number>('AI_TIMEOUT_MS') ?? 120_000;
   }
 
   async optimizePrompt(dto: OptimizePromptDto): Promise<DesignSpec> {
-    const model = this.genAI.getGenerativeModel({
-      model: this.modelName,
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.7,
-      },
-    });
-
     const systemPrompt = `
 You are a professional graphic designer and design strategist.
 
@@ -117,23 +121,54 @@ IMPORTANT:
 
     let responseText: string;
 
-    // 1. Request ke Gemini
+    // 1. Request ke 9Router (OpenAI-compatible /chat/completions)
     try {
-      const result = await model.generateContent([systemPrompt, userPrompt]);
+      const response = await axios.post<ChatCompletionResponse>(
+        `${this.aiBaseUrl}/chat/completions`,
+        {
+          model: this.modelName,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.7,
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${this.aiApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: this.timeoutMs,
+        },
+      );
 
-      responseText = result.response.text();
+      const content = response.data?.choices?.[0]?.message?.content;
+
+      if (typeof content !== 'string' || !content.trim()) {
+        throw new BadGatewayException(
+          'Layanan AI (9Router) mengembalikan respons kosong.',
+        );
+      }
+
+      responseText = content;
     } catch (error) {
-      throw this.handleGeminiError(error);
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+
+      throw this.handleAiError(error);
     }
 
-    // 2. Parse JSON
+    // 2. Parse JSON (mendukung JSON mentah maupun dibungkus code fence)
     let specification: DesignSpec;
 
     try {
-      specification = JSON.parse(responseText) as DesignSpec;
+      specification = JSON.parse(
+        this.extractJsonPayload(responseText),
+      ) as DesignSpec;
     } catch {
       throw new BadGatewayException(
-        'Gemini menghasilkan respons JSON yang tidak valid.',
+        'Layanan AI menghasilkan respons JSON yang tidak valid.',
       );
     }
 
@@ -142,7 +177,7 @@ IMPORTANT:
       this.validateSpecification(specification);
     } catch {
       throw new BadGatewayException(
-        'Gemini menghasilkan spesifikasi desain yang tidak lengkap.',
+        'Layanan AI menghasilkan spesifikasi desain yang tidak lengkap.',
       );
     }
 
@@ -151,11 +186,24 @@ IMPORTANT:
       dto.orientation,
     );
 
-    console.log('Orientation:', dto.orientation);
-    console.log('Aspect Ratio:', dto.aspectRatio);
-    console.log('Dimensions:', specification.dimensions);
-
     return specification;
+  }
+
+  private extractJsonPayload(raw: string): string {
+    const trimmed = raw.trim();
+
+    const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fencedMatch?.[1]) {
+      return fencedMatch[1].trim();
+    }
+
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return trimmed.slice(firstBrace, lastBrace + 1);
+    }
+
+    return trimmed;
   }
 
   private getDimensions(
@@ -190,50 +238,53 @@ IMPORTANT:
     };
   }
 
-  private handleGeminiError(error: unknown) {
-    const err = error as {
-      status?: number;
-      statusCode?: number;
-      code?: string;
-    };
+  private handleAiError(error: unknown) {
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status;
+      const code = error.code;
 
-    const status = Number(err?.status ?? err?.statusCode);
-    const code = err?.code;
-
-    if (status === 401 || status === 403) {
-      return new UnauthorizedException('Autentikasi layanan Gemini gagal.');
-    }
-
-    if (status === 429) {
-      return new TooManyRequestsException(
-        'Batas penggunaan Gemini tercapai. Coba kembali nanti.',
+      this.logger.warn(
+        `9Router request failed. HTTP status: ${status ?? 'unavailable'}, code: ${code ?? 'none'}`,
       );
-    }
 
-    if (
-      status === 408 ||
-      status === 504 ||
-      code === 'ETIMEDOUT' ||
-      code === 'ESOCKETTIMEDOUT'
-    ) {
-      return new GatewayTimeoutException(
-        'Gemini tidak merespons dalam batas waktu yang tersedia.',
-      );
-    }
+      if (status === 401 || status === 403) {
+        return new UnauthorizedException(
+          'Autentikasi layanan AI (9Router) gagal.',
+        );
+      }
 
-    if (
-      status >= 500 ||
-      code === 'ECONNRESET' ||
-      code === 'ECONNREFUSED' ||
-      code === 'ENOTFOUND'
-    ) {
-      return new ServiceUnavailableException(
-        'Layanan Gemini sedang tidak tersedia.',
-      );
+      if (status === 429) {
+        return new TooManyRequestsException(
+          'Batas penggunaan layanan AI tercapai. Coba kembali nanti.',
+        );
+      }
+
+      if (
+        status === 408 ||
+        status === 504 ||
+        code === 'ECONNABORTED' ||
+        code === 'ETIMEDOUT' ||
+        code === 'ESOCKETTIMEDOUT'
+      ) {
+        return new GatewayTimeoutException(
+          'Layanan AI tidak merespons dalam batas waktu yang tersedia.',
+        );
+      }
+
+      if (
+        (status !== undefined && status >= 500) ||
+        code === 'ECONNRESET' ||
+        code === 'ECONNREFUSED' ||
+        code === 'ENOTFOUND'
+      ) {
+        return new ServiceUnavailableException(
+          'Layanan AI sedang tidak tersedia.',
+        );
+      }
     }
 
     return new BadGatewayException(
-      'Gagal memperoleh spesifikasi desain dari Gemini.',
+      'Gagal memperoleh spesifikasi desain dari layanan AI.',
     );
   }
 
